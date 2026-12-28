@@ -1,0 +1,42 @@
+*.db
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+vendor/
+
+# Build & distribution outputs
+dist/
+build/
+out/
+*.log
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# JavaScript / Next.js artifacts
+.next/
+.nuxt/
+.cache/
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDEs & editors
+.vscode/
+.idea/
+*.swp
+*.swo
