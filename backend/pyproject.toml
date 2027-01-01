@@ -1,12 +1,13 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "Todos three-tier demo backend"
 authors = [
     { name = "naxos-kelvin", email = "kelvin.iu@naxos.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "boto3>=1.41.0",
     "fastapi>=0.169.1",
     "pydantic>=2.14.4",
     "pymysql>=1.2.4",
@@ -16,6 +17,15 @@ dependencies = [
 
 [project.scripts]
 backend = "backend:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "httpx>=0.28.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [build-system]
 requires = ["uv_build>=0.12.9,<0.13.0"]
