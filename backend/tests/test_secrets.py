@@ -92,6 +92,95 @@ def test_port_validation():
         assert "port" in str(excinfo.value)
 
 
+def test_db_host_env_fallback_when_secret_lacks_host():
+    secret = json.dumps({"username": "master", "password": "pw"})
+    provider, _ = make_provider(
+        secret_string=secret,
+        settings=make_settings(db_host="todos.rds.amazonaws.com"),
+    )
+    creds, _ = provider.get_credentials_with_version()
+    assert creds.host == "todos.rds.amazonaws.com"
+    assert creds.port == 3306
+    assert creds.database == "todos"
+
+
+def test_secret_host_takes_precedence_over_db_host():
+    secret = json.dumps(
+        {"username": "master", "password": "pw", "host": "secret-host.internal"}
+    )
+    provider, _ = make_provider(
+        secret_string=secret,
+        settings=make_settings(db_host="env-host.internal"),
+    )
+    creds, _ = provider.get_credentials_with_version()
+    assert creds.host == "secret-host.internal"
+
+
+def test_empty_secret_host_falls_back_to_db_host():
+    secret = json.dumps(
+        {"username": "master", "password": "pw", "host": ""}
+    )
+    provider, _ = make_provider(
+        secret_string=secret,
+        settings=make_settings(db_host="env-host.internal"),
+    )
+    creds, _ = provider.get_credentials_with_version()
+    assert creds.host == "env-host.internal"
+
+
+def test_db_port_env_fallback_when_secret_lacks_port():
+    secret = json.dumps(
+        {"username": "master", "password": "pw", "host": "secret-host.internal"}
+    )
+    provider, _ = make_provider(
+        secret_string=secret,
+        settings=make_settings(db_port=3307),
+    )
+    creds, _ = provider.get_credentials_with_version()
+    assert creds.port == 3307
+
+
+def test_secret_port_takes_precedence_over_db_port():
+    secret = json.dumps(
+        {
+            "username": "master",
+            "password": "pw",
+            "host": "secret-host.internal",
+            "port": 3308,
+        }
+    )
+    provider, _ = make_provider(
+        secret_string=secret,
+        settings=make_settings(db_port=3307),
+    )
+    creds, _ = provider.get_credentials_with_version()
+    assert creds.port == 3308
+
+
+def test_default_port_3306_when_secret_and_env_omit_port():
+    secret = json.dumps(
+        {"username": "master", "password": "pw", "host": "secret-host.internal"}
+    )
+    provider, _ = make_provider(secret_string=secret, settings=make_settings())
+    creds, _ = provider.get_credentials_with_version()
+    assert creds.port == 3306
+
+
+def test_missing_host_in_secret_and_env_raises():
+    secret = json.dumps(
+        {
+            "username": "master",
+            "password": "super-secret-value",
+            "port": 3306,
+        }
+    )
+    provider, _ = make_provider(secret_string=secret, settings=make_settings())
+    with pytest.raises(CredentialError) as excinfo:
+        provider.get_credentials_with_version()
+    assert str(excinfo.value) == "host is missing"
+    assert "super-secret-value" not in str(excinfo.value)
+
+
 def test_invalid_json_raises():
     provider, _ = make_provider(secret_string="this is not json")
     with pytest.raises(CredentialError):

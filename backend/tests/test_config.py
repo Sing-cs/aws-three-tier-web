@@ -75,3 +75,46 @@ def test_default_ttl():
 def test_blank_env_vars_treated_as_unset():
     with pytest.raises(RuntimeError):
         Settings.from_env({"DB_SECRET_ARN": "", "DATABASE_URL": ""})
+
+
+def test_db_host_and_port_from_env():
+    s = Settings.from_env(
+        {
+            "DB_SECRET_ARN": "arn:x",
+            "DB_HOST": "todos.abc.ap-southeast-2.rds.amazonaws.com",
+            "DB_PORT": "3307",
+        }
+    )
+    assert s.db_host == "todos.abc.ap-southeast-2.rds.amazonaws.com"
+    assert s.db_port == 3307
+
+
+def test_db_host_and_port_blank_treated_as_unset():
+    s = Settings.from_env(
+        {"DB_SECRET_ARN": "arn:x", "DB_HOST": "", "DB_PORT": ""}
+    )
+    assert s.db_host is None
+    assert s.db_port is None
+
+
+def test_db_host_and_port_default_to_none():
+    s = Settings.from_env({"DB_SECRET_ARN": "arn:x"})
+    assert s.db_host is None
+    assert s.db_port is None
+
+
+@pytest.mark.parametrize("value", ["1", "3306", "65535", " 3306 "])
+def test_valid_db_port_accepted(value):
+    s = Settings.from_env({"DATABASE_URL": "sqlite://", "DB_PORT": value})
+    assert s.db_port == int(value.strip())
+
+
+@pytest.mark.parametrize(
+    "value", ["abc", "0", "65536", "-1", "3306.0", "   ", "3 306", "+3306"]
+)
+def test_invalid_db_port_raises(value):
+    with pytest.raises(RuntimeError) as excinfo:
+        Settings.from_env({"DATABASE_URL": "sqlite://", "DB_PORT": value})
+    assert str(excinfo.value) == "DB_PORT must be an integer between 1 and 65535"
+    if value.strip():
+        assert value not in str(excinfo.value)

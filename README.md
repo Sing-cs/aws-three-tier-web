@@ -200,6 +200,8 @@ All backend settings come from environment variables (read via `Settings.from_en
 |---|---|---|---|
 | `DB_SECRET_ARN` | Secret mode | — | ARN of the RDS-managed Secrets Manager secret. When set, selects Secrets Manager mode and **takes precedence** over `DATABASE_URL`. |
 | `DATABASE_URL` | URL mode | — | SQLAlchemy URL used when `DB_SECRET_ARN` is unset. Local options: `sqlite:///./dev.db` or `mysql+pymysql://user:password@127.0.0.1:3306/todos`. |
+| `DB_HOST` | Secret mode when the secret has no `host` | — | RDS endpoint hostname (without port) used as a fallback when the secret JSON has no `host` key. Required in secret mode with an RDS-managed `rds!` secret, which contains only `username`/`password`. A `host` in the secret takes precedence. |
+| `DB_PORT` | No | `3306` | Database port fallback used when the secret JSON has no `port` key. Integer `1–65535`. A `port` in the secret wins. |
 | `DB_NAME` | No | — | Database name fallback when the secret JSON has no `dbname`/`database` key. |
 | `AWS_REGION` | Secret mode needs a region from somewhere | — | Region for the boto3 Secrets Manager client. Optional in URL/SQLite mode. |
 | `DB_SECRET_CACHE_TTL_SECONDS` | No | `3600` | Credential cache TTL in seconds; must be a positive number. |
@@ -208,7 +210,18 @@ Invalid environment values (for example a non-positive TTL or unparsable number)
 
 ### Secret JSON shape
 
-The secret is an RDS-managed Secrets Manager secret. Standard RDS fields:
+An **RDS-managed secret** (`rds!db-...`) contains **only** `username` and `password`:
+
+```json
+{
+  "username": "admin",
+  "password": "<managed by RDS>"
+}
+```
+
+The secret is immutable — Secrets Manager rejects edits and only RDS updates it during rotation. It has no `host`, `port`, or database name. Therefore, in secret mode with an RDS-managed secret, `DB_HOST` (the RDS endpoint, without port) and `DB_NAME` are required environment variables, and `DB_PORT` is optional (default `3306`). The RDS endpoint is not secret, so it lives in the environment / launch-template user-data; the credentials stay in Secrets Manager so rotation keeps working.
+
+Custom or older secrets may also include `host`, `port`, and `dbname`/`database` (plus `engine` and `dbInstanceIdentifier`, which are ignored):
 
 ```json
 {
@@ -216,14 +229,18 @@ The secret is an RDS-managed Secrets Manager secret. Standard RDS fields:
   "password": "<managed by RDS>",
   "host": "todos-db.xxxxxx.<region>.rds.amazonaws.com",
   "port": 3306,
+  "dbname": "todos",
   "engine": "mariadb",
   "dbInstanceIdentifier": "todos-db"
 }
 ```
 
-- `username`, `password`, `host`, and a database name are required. The database name comes from an optional `dbname` or `database` key in the secret, otherwise from `DB_NAME`.
-- `port` may be an integer or numeric string (`1–65535`); it defaults to `3306` if absent.
-- `engine` and `dbInstanceIdentifier` are ignored. `SecretBinary` is not supported.
+- `username` and `password` always come from the secret.
+- **Secret fields take precedence when present.** Resolution order:
+  - `host`: secret `host`, else `DB_HOST`. Neither → `CredentialError`.
+  - `port`: secret `port`, else `DB_PORT`, else `3306`. Either source may be an integer or numeric string (`1–65535`).
+  - database name: secret `dbname` or `database`, else `DB_NAME`. Neither → `CredentialError`.
+- `SecretBinary` is not supported.
 - Error messages name only the offending field, never its value; passwords and raw secret JSON are never logged.
 
 ### AWS credentials
@@ -349,10 +366,12 @@ cd backend && uv run python -m backend.init_db
 
 - `DB_SECRET_ARN` — ARN of the RDS-managed secret
 - `AWS_REGION` — e.g. `ap-southeast-2`
-- `DB_NAME=todos` — fallback if the secret has no `dbname`/`database` key
+- `DB_HOST` — RDS endpoint hostname **without port** (from the RDS console → Connectivity & security → Endpoint). Required because the RDS-managed secret has no `host` key; a `host` in the secret wins if present.
+- `DB_PORT` — optional, default `3306`; used only if the secret has no `port` key
+- `DB_NAME=todos` — fallback if the secret has no `dbname`/`database` key (required for an RDS-managed secret)
 - `DB_SECRET_CACHE_TTL_SECONDS` — optional, default `3600`
 
-Never bake credentials into the instance or the AMI.
+Never bake credentials into the instance or the AMI. The RDS endpoint is not secret, but the password never goes in env/user-data — it comes from Secrets Manager.
 
 **IAM instance profile (app tier)** — least privilege, only `secretsmanager:GetSecretValue` on the one secret ARN:
 

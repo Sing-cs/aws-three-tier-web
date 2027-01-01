@@ -140,7 +140,7 @@ class SecretsManagerCredentialProvider:
 
         username = data.get("username")
         password = data.get("password")
-        host = data.get("host")
+        host = data.get("host") or self._settings.db_host
         port = data.get("port")
 
         database = data.get("dbname") or data.get("database")
@@ -157,7 +157,10 @@ class SecretsManagerCredentialProvider:
                 raise CredentialError(f"{field} is missing") from None
 
         if port is None:
-            port = 3306
+            if self._settings.db_port is not None:
+                port = self._settings.db_port
+            else:
+                port = 3306
         else:
             if isinstance(port, bool):
                 raise CredentialError("port is invalid") from None

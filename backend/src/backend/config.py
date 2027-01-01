@@ -14,6 +14,8 @@ class Settings:
     db_secret_arn: str | None = None
     database_url: str | None = None
     db_name: str | None = None
+    db_host: str | None = None
+    db_port: int | None = None
     aws_region: str | None = None
     db_secret_cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS
 
@@ -43,6 +45,16 @@ class Settings:
                     "DB_SECRET_CACHE_TTL_SECONDS must be a positive finite number"
                 ) from None
 
+        db_port = None
+        raw_port = get("DB_PORT")
+        if raw_port is not None:
+            stripped = raw_port.strip()
+            if not (stripped.isascii() and stripped.isdigit()):
+                raise RuntimeError("DB_PORT must be an integer between 1 and 65535")
+            db_port = int(stripped)
+            if not (1 <= db_port <= 65535):
+                raise RuntimeError("DB_PORT must be an integer between 1 and 65535")
+
         db_secret_arn = get("DB_SECRET_ARN")
         database_url = get("DATABASE_URL")
         if db_secret_arn is None and database_url is None:
@@ -52,6 +64,8 @@ class Settings:
             db_secret_arn=db_secret_arn,
             database_url=database_url,
             db_name=get("DB_NAME"),
+            db_host=get("DB_HOST"),
+            db_port=db_port,
             aws_region=get("AWS_REGION"),
             db_secret_cache_ttl_seconds=ttl,
         )
