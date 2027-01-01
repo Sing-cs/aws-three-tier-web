@@ -5,6 +5,7 @@ A small **shared todo list** (add, list, toggle complete, delete) rebuilt from a
 It is a portfolio/blog learning project: everything is intentionally explicit so the whole request path, credential flow, and failure/recovery behavior can be understood end to end.
 
 - **Agent-facing design source of truth:** [`DESIGN.md`](./DESIGN.md) — architecture, API contract, retry/secret logic, UI design system, and runbook details. If the code and this README ever disagree, `DESIGN.md` and the code win.
+- **Architecture brief (interview-ready):** [`ARCHITECTURE.md`](./ARCHITECTURE.md) — diagram, request/credential flows, cost inventory & estimate, solution-architect characteristics, trade-offs, and talking points.
 - **Repository rules for contributors/agents:** [`AGENTS.md`](./AGENTS.md).
 
 ## Stack

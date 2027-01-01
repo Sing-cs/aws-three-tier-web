@@ -96,10 +96,12 @@ Outbound rules targeting another SG are set via **Destination → Security group
 
 - This must exist before testing the app builder — private DNS makes the builder resolve Secrets Manager to this endpoint too.
 
-### 0.6 Route 53 + ACM (start early — validation is async)
+### 0.6 DNS and ACM (start early — validation is async)
 
-- Route 53 → Hosted zone `example.com` (public), or use your existing zone.
-- ACM → Request a public certificate → `todos.example.com` in the **same region as the ALBs** → DNS validation → create the validation CNAME in Route 53 → wait for **Issued**.
+- Public DNS can stay with your existing provider (e.g. **Cloudflare**) or use a Route 53 public hosted zone. A public Route 53 zone is **optional** when Cloudflare manages the domain; the **private** Route 53 zone for `app.internal` is still required later (§4.4).
+- ACM → Request a public certificate → `todos.example.com` (your domain) in the **same region as the ALBs** → DNS validation → create the validation CNAME with your DNS provider → wait for **Issued**.
+  - Cloudflare: add the CNAME as **DNS only (grey cloud)** — an orange-cloud record breaks ACM validation. Validation typically takes 1–10 minutes after the record resolves.
+  - Route 53: use the validation CNAME that ACM provides (or "Create records in Route 53" if the zone is in the same account).
 
 ---
 
@@ -331,10 +333,50 @@ EC2 → Load Balancers → Create → Application Load Balancer:
 - Listener HTTP `:80` → forward to `todos-app-tg`.
 - Idle timeout `60`.
 
-### 4.4 Route 53
+### 4.4 Route 53 (private `app.internal`) and public DNS
 
-- Private hosted zone `internal` associated with `todos-vpc`; record `app` type `A`, alias → Application/Classic LB → region → `todos-internal-alb` DNS name. Result: `app.internal`.
-- Public hosted zone: record `todos` type `A`, alias → `todos-public-alb`; if zone is `example.com`, this is `todos.example.com`.
+The web tier's nginx proxies `/api/` to `http://app.internal`, so the private hosted zone is **required** — without it nginx returns **502 Bad Gateway** on `/api/*` even when both ASGs are healthy.
+
+**Private hosted zone (required)**
+
+1. VPC → Your VPCs → `todos-vpc` → Actions → Edit VPC settings → enable **DNS resolution** and **DNS hostnames** (private hosted zones and the VPC resolver `169.254.169.253` need both).
+2. Route 53 → Hosted zones → **Create hosted zone**:
+   - Domain name: `internal`
+   - Type: **Private hosted zone for VPC**
+   - VPC: `todos-vpc`, region matching the ALBs
+   - Create. Confirm the hosted zone shows `todos-vpc` under **Associated VPCs**.
+3. In the `internal` zone → **Create record**:
+   - Record name: `app` (becomes `app.internal`)
+   - Record type: `A`
+   - **Alias** enabled
+   - Route traffic to: **Alias to Application and Classic Load Balancer** → region → `todos-internal-alb` DNS name
+   - Routing policy: Simple → Create.
+4. Security groups that make the name usable from web instances:
+   - `todos-web-sg` outbound **UDP/TCP 53 → `169.254.169.253/32`** (VPC DNS resolver)
+   - `todos-web-sg` outbound **TCP 80 → `todos-internal-alb-sg`**
+   - `todos-internal-alb-sg` inbound **TCP 80 from `todos-web-sg`**; outbound **TCP 8000 → `todos-app-sg`**
+5. Verify from a web/app instance (or a temporary debug instance in a web subnet): `getent hosts app.internal` should return the internal ALB's private IPs; `curl -i http://app.internal/api/health` should return 200.
+
+Alternative without the private zone: change nginx `set $app_upstream` to the internal ALB's DNS name and rebuild the web AMI. The `internal` private hosted zone is the documented design because ALB IPs change and it keeps the config readable.
+
+**Public DNS (choose one)**
+
+- **Cloudflare (no Route 53 public zone needed):**
+  - DNS → Records → Add record: Type `CNAME`, Name `todos` (or `three-tier-web`), Target `<todos-public-alb DNS name>` (e.g. `three-tier-web-public-alb-123456789.ap-southeast-2.elb.amazonaws.com`), Proxy status **DNS only (grey cloud)**, TTL Auto.
+  - Keep the ACM validation CNAME grey-clouded too.
+  - If you want the orange cloud (proxied): set SSL/TLS mode to **Full (strict)** and replace `0.0.0.0/0` in `todos-alb-public-sg` with Cloudflare's published IP ranges on 443/80.
+  - Test: `curl -i https://todos.example.com/` and `curl -i https://todos.example.com/api/health`.
+- **Route 53 (alternative):**
+  - Create a public hosted zone for your domain (or use the existing one), point the registrar's NS records at the Route 53 name servers, then create record `todos` type `A`, Alias → Application and Classic Load Balancer → `todos-public-alb`. If the zone is `example.com`, this is `todos.example.com`.
+
+**Verify the whole public path**
+
+```bash
+curl -i https://todos.example.com/                 # 200, Vite index.html with security headers
+curl -i https://todos.example.com/api/health       # 200 {"status":"ok","db":"connected"}
+```
+
+`https://<public-alb-dns-name>` will show a certificate warning/error because the ACM cert is for your domain, not the ALB hostname — use the custom domain (or `curl -k` for ALB-DNS testing only).
 
 ---
 
@@ -407,4 +449,5 @@ Optional: target-tracking policy on average CPU 50%. Cross-zone is on by default
 - **`init_db` must run once before the API serves `/api/todos`**; `/api/health` only runs `SELECT 1` and can be green before the table exists. During the bake is the natural place.
 - **Remove builder `authorized_keys`, shell history, and temp env files** before creating the AMI; no builder keys or credentials end up in the image.
 - **Private web/ALB test on the builder**: only `GET /` works locally; `/api/` returns 502 until `app.internal` exists.
+- **`/api/*` returns 502 from nginx in production**: public ALB → web tier works (`GET /` is 200) but nginx cannot resolve/reach `app.internal`. Check: private hosted zone `internal` associated with `todos-vpc` and `app` alias record → internal ALB; VPC DNS resolution/hostnames enabled; `todos-web-sg` outbound 53 → VPC resolver and 80 → `todos-internal-alb-sg`; internal ALB listener HTTP 80 → `todos-app-tg`. A 503 usually means the internal ALB is reachable but the app target group has no healthy targets.
 - **No SSH/SSM into production instances by design**; runtime troubleshooting means CloudWatch (optional agent) or temporarily adding SSM (`AmazonSSMManagedInstanceCore` + ssm/ssmmessages/ec2messages interface endpoints, plus S3 gateway endpoint — app tier has no internet path).
